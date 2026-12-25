@@ -1,0 +1,19 @@
+databases:
+  - name: adaptreview-db
+    plan: free
+
+services:
+  - type: web
+    name: adaptreview-banking-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python -c "from adapt_review import AdaptReviewEngine; AdaptReviewEngine().build_model_cache()"
+    startCommand: gunicorn --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT wsgi:app
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: adaptreview-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true

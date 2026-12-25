@@ -1,0 +1,18 @@
+{
+    "lost_or_stolen_card": {
+        "total_reviewed": 1,
+        "total_wrong": 0
+    },
+    "balance_not_updated_after_bank_transfer": {
+        "total_reviewed": 3,
+        "total_wrong": 2
+    },
+    "direct_debit_payment_not_recognised": {
+        "total_reviewed": 2,
+        "total_wrong": 1
+    },
+    "card_arrival": {
+        "total_reviewed": 2,
+        "total_wrong": 0
+    }
+}

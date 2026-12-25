@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+artifacts/
+data/.secret_key
+data/adaptreview.db
+data/evaluation_cache.json
+.DS_Store
+Thumbs.db

@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AdaptReview — Cloud Bank Pilot AI Query Triage</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <header class="app-header">
+        <div class="container header-inner">
+            <div>
+                <div class="eyebrow">BANKING77 • TF-IDF + LOGISTIC REGRESSION • POSTGRESQL PILOT</div>
+                <h1>AdaptReview</h1>
+                <p class="subtitle">Adaptive AI Review for Banking Queries with PII Protection, RBAC &amp; Cloud PostgreSQL</p>
+            </div>
+            <div class="status-pills" id="statusPills">
+                <span class="pill pill-neutral" id="pillMode">Loading model...</span>
+                <span class="pill pill-neutral" id="pillDataset">77 Intents</span>
+                <span class="pill pill-accent" id="pillReviews">0 Human Reviews</span>
+                <span class="pill pill-neutral" id="pillAuth">Guest (Read-Only)</span>
+                <button type="button" id="openLoginBtn" class="btn btn-sm btn-ghost-light">Staff Sign In</button>
+                <button type="button" id="logoutBtn" class="btn btn-sm btn-ghost-light hidden">Sign Out</button>
+            </div>
+        </div>
+        <nav class="container tab-nav" aria-label="Main sections">
+            <button class="tab-btn active" data-tab="triage">Query Triage</button>
+            <button class="tab-btn" data-tab="history">Tickets &amp; Retraining</button>
+            <button class="tab-btn" data-tab="benchmark">Benchmark Evaluation</button>
+            <button class="tab-btn" data-tab="batch">Batch &amp; Settings</button>
+        </nav>
+    </header>
+
+    <main class="container main-content">
+        <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+        <!-- STAFF LOGIN MODAL -->
+        <div id="loginModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
+            <div class="modal-card">
+                <div class="card-header">
+                    <h2 id="loginModalTitle">Bank Staff Sign In</h2>
+                    <button type="button" id="closeLoginBtn" class="btn btn-ghost btn-sm">Close</button>
+                </div>
+                <p class="review-desc">Sign in as a <strong>Reviewer</strong> to submit human verifications and export CSVs, or as an <strong>Admin</strong> to retrain models, tune thresholds, and run benchmarks.</p>
+                <div class="login-form">
+                    <label>
+                        Username
+                        <input type="text" id="loginUsername" placeholder="reviewer or admin" autocomplete="username">
+                    </label>
+                    <label>
+                        Password
+                        <input type="password" id="loginPassword" placeholder="Enter password" autocomplete="current-password">
+                    </label>
+                    <div class="demo-creds">
+                        <span class="chips-label">Pilot Demo Accounts:</span>
+                        <button type="button" class="chip" id="fillReviewerBtn">Fill Reviewer (reviewer)</button>
+                        <button type="button" class="chip" id="fillAdminBtn">Fill Admin (admin)</button>
+                    </div>
+                    <div class="correction-actions" style="margin-top: 8px;">
+                        <button type="button" id="submitLoginBtn" class="btn btn-primary">Sign In</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 1: SINGLE QUERY TRIAGE -->
+        <section id="tab-triage" class="tab-panel active">
+            <div class="card">
+                <div class="card-header">
+                    <h2>Customer Banking Query Inference</h2>
+                    <span class="hint">Press Ctrl+Enter to classify • Sensitive PII auto-masked</span>
+                </div>
+                <div class="query-form">
+                    <textarea id="queryInput" rows="3" placeholder="Enter a banking customer query (e.g., I was charged the wrong exchange rate on my card payment abroad)..."></textarea>
+                    <div class="query-actions">
+                        <div class="sample-chips">
+                            <span class="chips-label">Try samples:</span>
+                            <button type="button" class="chip" data-query="I am still waiting for my new card to arrive in the mail">Card arrival</button>
+                            <button type="button" class="chip" data-query="How long will it take before my replacement card gets delivered?">Delivery estimate</button>
+                            <button type="button" class="chip" data-query="Why did I get a terrible exchange rate on my card purchase yesterday?">Wrong exchange rate</button>
+                            <button type="button" class="chip" data-query="What is today's currency exchange rate for euros?">Exchange rate</button>
+                            <button type="button" class="chip" data-query="My card 4532-1234-5678-9010 is not working, call 9876543210 or mail user@bank.com">Negation + PII demo</button>
+                        </div>
+                        <button type="button" id="analyzeBtn" class="btn btn-primary">Analyze Query</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="resultEmpty" class="card empty-state">
+                <p>Enter a customer banking query above or click a sample chip to run TF-IDF + Logistic Regression classification, automatic PII redaction, and dual-signal review scoring.</p>
+            </div>
+
+            <div id="resultContainer" class="hidden">
+                <div class="grid-2">
+                    <!-- Left: Telemetry & Probabilities -->
+                    <div class="card">
+                        <div id="piiBanner" class="pii-banner hidden"></div>
+                        <div class="result-top">
+                            <div>
+                                <div class="label-sm">Predicted Intent</div>
+                                <div class="intent-title" id="resIntent">—</div>
+                                <div class="meta-line" id="resMeta">—</div>
+                            </div>
+                            <div class="decision-wrap">
+                                <span class="decision-badge" id="resDecisionBadge">—</span>
+                                <span class="audit-tag hidden" id="resAuditTag">5% Random Audit Sample</span>
+                            </div>
+                        </div>
+
+                        <div class="kpi-grid">
+                            <div class="kpi-box">
+                                <span class="kpi-label">Confidence C(x)</span>
+                                <span class="kpi-value" id="kpiConfidence">—</span>
+                            </div>
+                            <div class="kpi-box">
+                                <span class="kpi-label">Uncertainty U(x)</span>
+                                <span class="kpi-value" id="kpiUncertainty">—</span>
+                            </div>
+                            <div class="kpi-box">
+                                <span class="kpi-label">Historical Rate R_hist</span>
+                                <span class="kpi-value" id="kpiHistRate">—</span>
+                                <span class="kpi-sub" id="kpiHistSub">—</span>
+                            </div>
+                            <div class="kpi-box kpi-highlight">
+                                <span class="kpi-label">Review Score S(x)</span>
+                                <span class="kpi-value" id="kpiScore">—</span>
+                                <span class="kpi-sub" id="kpiThresholdSub">Threshold τ = 0.35</span>
+                            </div>
+                        </div>
+
+                        <div class="score-bar-section">
+                            <div class="score-bar-header">
+                                <span>S(x) = <span id="formulaText">0.5·U(x) + 0.5·R_hist</span></span>
+                                <span id="scoreMarkerLabel">—</span>
+                            </div>
+                            <div class="score-track">
+                                <div class="score-fill" id="scoreFill"></div>
+                                <div class="threshold-line" id="thresholdLine" title="Decision threshold"></div>
+                            </div>
+                        </div>
+
+                        <div class="top5-section">
+                            <h3>Top-5 Candidate Intents</h3>
+                            <div id="top5List" class="top5-list"></div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Decision Region SVG & Human Review Panel -->
+                    <div class="stack-col">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Analytical Decision Region (U vs R_hist)</h3>
+                                <span class="hint" id="boundaryEquation">U + R_hist = 0.70</span>
+                            </div>
+                            <div id="decisionPlotWrap" class="plot-wrap"></div>
+                        </div>
+
+                        <div class="card" id="reviewCard">
+                            <div class="card-header">
+                                <h3 id="reviewCardTitle">Human Verification</h3>
+                                <button type="button" id="toggleAuditBtn" class="btn btn-ghost btn-sm hidden">Audit Auto-Accept</button>
+                            </div>
+                            <p class="review-desc" id="reviewPromptText">
+                                Verify whether the predicted intent matches the customer query to update persistent per-intent statistics and resolve the PostgreSQL ticket.
+                            </p>
+
+                            <div id="reviewControls">
+                                <div class="review-btn-row">
+                                    <button type="button" id="btnConfirmYes" class="btn btn-success">Confirm Correct (Yes)</button>
+                                    <button type="button" id="btnMarkNo" class="btn btn-danger">Mark Wrong &amp; Correct (No)</button>
+                                </div>
+
+                                <div id="correctionBox" class="correction-box hidden">
+                                    <label for="intentSearch">Select True BANKING77 Intent:</label>
+                                    <input type="text" id="intentSearch" placeholder="Filter 77 intents (e.g., exchange, card, fee)...">
+                                    <select id="intentSelect" size="6"></select>
+                                    <div class="correction-actions">
+                                        <button type="button" id="btnSubmitCorrection" class="btn btn-primary">Save Correction</button>
+                                        <button type="button" id="btnCancelCorrection" class="btn btn-ghost">Cancel</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="reviewDoneBanner" class="feedback-saved hidden"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 2: TICKETS, HISTORY & RETRAINING -->
+        <section id="tab-history" class="tab-panel">
+            <div class="card">
+                <div class="card-header">
+                    <h2>Pipeline Retraining &amp; Feedback Controls (Admin)</h2>
+                    <span class="hint">Addresses Code Audit Items L2, L3, L4, L7</span>
+                </div>
+                <div class="retrain-controls">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="chkIncludeCorrections" checked>
+                        Include verified human corrections from PostgreSQL <code>corrections_log</code>
+                    </label>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="chkImprovedBigrams">
+                        Use negation-preserving bigrams (<code>ngram_range=(1,2)</code>, keep "not"/"no")
+                    </label>
+                    <div class="retrain-btns">
+                        <button type="button" id="retrainBtn" class="btn btn-primary">Retrain &amp; Update joblib Cache</button>
+                        <button type="button" id="resetFeedbackBtn" class="btn btn-danger-outline">Reset Feedback Logs</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PostgreSQL Ticket Queue -->
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <h3>Banking Support Ticket Queue (PostgreSQL)</h3>
+                        <span class="hint" id="ticketSummaryHint">Loading tickets...</span>
+                    </div>
+                    <div class="retrain-btns">
+                        <select id="ticketStatusFilter" style="width: auto;">
+                            <option value="">All Statuses</option>
+                            <option value="PENDING_REVIEW">Pending Review</option>
+                            <option value="AUTO_ACCEPTED">Auto Accepted</option>
+                            <option value="RESOLVED">Resolved</option>
+                        </select>
+                        <button type="button" id="refreshTicketsBtn" class="btn btn-ghost btn-sm">Refresh</button>
+                        <button type="button" id="exportCsvBtn" class="btn btn-primary btn-sm">Export CSV</button>
+                    </div>
+                </div>
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Query (PII-Safe)</th>
+                                <th>Predicted Intent</th>
+                                <th>Score</th>
+                                <th>Status</th>
+                                <th>Reviewed By</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ticketQueueBody">
+                            <tr><td colspan="6" class="muted-cell">Loading PostgreSQL tickets...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Per-Intent Error Profile (Val + Human Feedback)</h3>
+                        <button type="button" id="refreshHistoryBtn" class="btn btn-ghost btn-sm">Refresh</button>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Intent</th>
+                                    <th>Val Err / Tot</th>
+                                    <th>R_base</th>
+                                    <th>Human Wrong / Rev</th>
+                                    <th>Pooled R_hist</th>
+                                </tr>
+                            </thead>
+                            <tbody id="intentProfileBody">
+                                <tr><td colspan="5" class="muted-cell">Loading...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Verified Query &amp; Correction Log</h3>
+                        <span class="hint" id="logCountHint">0 entries</span>
+                    </div>
+                    <div class="table-scroll">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Query</th>
+                                    <th>Predicted</th>
+                                    <th>Verdict</th>
+                                    <th>Corrected Intent</th>
+                                    <th>Reviewer</th>
+                                </tr>
+                            </thead>
+                            <tbody id="correctionsLogBody">
+                                <tr><td colspan="5" class="muted-cell">No verified entries yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: BENCHMARK EVALUATION -->
+        <section id="tab-benchmark" class="tab-panel">
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <h2>Section IV.C Empirical Evaluation Protocol (BANKING77 Test Split)</h2>
+                        <p class="subtitle-sm">Evaluates all 3,080 held-out test queries using clean validation-split base rates (no test-split leakage).</p>
+                    </div>
+                    <button type="button" id="runBenchmarkBtn" class="btn btn-primary">Run Full Benchmark (Admin)</button>
+                </div>
+                <div id="evalMeta" class="meta-line">No benchmark run cached yet. Click "Run Full Benchmark" to evaluate.</div>
+            </div>
+
+            <div id="benchmarkResults" class="hidden">
+                <div class="metrics-strip" id="classifierMetricsStrip"></div>
+
+                <div class="grid-2">
+                    <div class="card">
+                        <h3>Selective Triage Policy Comparison (Matched Review Budget)</h3>
+                        <div class="table-scroll">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Policy</th>
+                                        <th>Review Rate</th>
+                                        <th>Auto-Accept Acc</th>
+                                        <th>Errors Caught</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="triageComparisonBody"></tbody>
+                            </table>
+                        </div>
+                        <div id="triageBarChart" class="chart-box"></div>
+                    </div>
+
+                    <div class="card">
+                        <h3>Highest-Error Intents on Test Split</h3>
+                        <div class="table-scroll">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Intent</th>
+                                        <th>Test Wrong / Pred</th>
+                                        <th>Test Error Rate</th>
+                                        <th>Val R_base</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="topErrorIntentsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 4: BATCH TRIAGE & SETTINGS -->
+        <section id="tab-batch" class="tab-panel">
+            <div class="grid-2">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Multi-Query Batch Triage</h2>
+                        <button type="button" id="loadDemoBatchBtn" class="btn btn-ghost btn-sm">Load Demo Batch</button>
+                    </div>
+                    <textarea id="batchInput" rows="7" placeholder="Enter one banking customer query per line (up to 100 queries)..."></textarea>
+                    <div class="batch-actions">
+                        <button type="button" id="runBatchBtn" class="btn btn-primary">Run Batch Triage</button>
+                        <span id="batchSummary" class="meta-line"></span>
+                    </div>
+                    <div class="table-scroll" style="margin-top: 14px;">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Query</th>
+                                    <th>Predicted Intent</th>
+                                    <th>U(x)</th>
+                                    <th>R_hist</th>
+                                    <th>S(x)</th>
+                                    <th>Decision</th>
+                                </tr>
+                            </thead>
+                            <tbody id="batchResultsBody">
+                                <tr><td colspan="6" class="muted-cell">Run a batch to see triage results.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="stack-col">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Review Gate Parameters (Admin)</h2>
+                            <span class="hint">Paper defaults: 0.50 / 0.50 / 0.35</span>
+                        </div>
+                        <div class="slider-group">
+                            <label>
+                                Uncertainty Weight (w_U): <strong id="lblWU">0.50</strong>
+                                <input type="range" id="rangeWU" min="0" max="1" step="0.05" value="0.50">
+                            </label>
+                            <div class="meta-line">Historical Error Weight (w_R = 1 − w_U): <strong id="lblWH">0.50</strong></div>
+                            <label>
+                                Review Decision Threshold (τ): <strong id="lblTau">0.35</strong>
+                                <input type="range" id="rangeTau" min="0.05" max="0.95" step="0.05" value="0.35">
+                            </label>
+                        </div>
+                        <div class="retrain-btns" style="margin-top: 12px;">
+                            <button type="button" id="saveSettingsBtn" class="btn btn-primary">Save Parameters</button>
+                            <button type="button" id="resetSettingsBtn" class="btn btn-ghost">Reset Paper Defaults</button>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h3>Threshold Optimizer (Admin)</h3>
+                            <span class="hint">Sweep test split for target error capture</span>
+                        </div>
+                        <div class="optimizer-row">
+                            <label>
+                                Target Error Capture: <strong id="lblOptTarget">95%</strong>
+                                <input type="range" id="rangeOptTarget" min="0.70" max="0.99" step="0.01" value="0.95">
+                            </label>
+                            <div class="retrain-btns">
+                                <button type="button" id="runOptimizerBtn" class="btn btn-primary btn-sm">Find Optimal τ</button>
+                                <button type="button" id="applyOptimizedBtn" class="btn btn-success btn-sm hidden">Apply Optimal τ</button>
+                            </div>
+                        </div>
+                        <div id="optimizerResultBox" class="meta-line" style="margin-top: 10px;"></div>
+                    </div>
+
+                    <div class="card">
+                        <h3>Cloud PostgreSQL Bank Pilot Guardrails</h3>
+                        <ul class="audit-list">
+                            <li><strong>Cloud PostgreSQL:</strong> Persists tickets, feedback counts, corrections, settings, users, and audit logs across restarts.</li>
+                            <li><strong>PII Redaction:</strong> Masks card numbers, accounts/IBAN, emails, phones, and PIN/CVV tokens before storage.</li>
+                            <li><strong>Role-Based Access (RBAC):</strong> Staff authentication separating <code>reviewer</code> and <code>admin</code> actions.</li>
+                            <li><strong>Audit Fixes L1–L7:</strong> Validation split for <code>R_base</code>, validated feedback, correction retraining, bigrams, and <code>joblib</code> cache.</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
