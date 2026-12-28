@@ -11,7 +11,7 @@ from flask import jsonify, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .config import DATA_DIR
-from .database import get_user_by_username, log_audit_event, seed_default_users
+from .database import get_user_by_username, log_audit_event, seed_default_users, upsert_user
 
 
 def get_or_create_secret_key() -> str:
@@ -33,15 +33,22 @@ def get_or_create_secret_key() -> str:
 
 
 def ensure_default_staff_accounts() -> None:
-    """Seed pilot reviewer and admin accounts if the PostgreSQL users table is empty."""
-    admin_pass = os.environ.get("ADAPTREVIEW_ADMIN_PASS", "admin123")
-    reviewer_pass = os.environ.get("ADAPTREVIEW_REVIEWER_PASS", "review123")
+    """Seed pilot staff accounts and sync custom passwords from env vars if provided."""
+    env_admin = os.environ.get("ADAPTREVIEW_ADMIN_PASS", "").strip()
+    env_reviewer = os.environ.get("ADAPTREVIEW_REVIEWER_PASS", "").strip()
+
     seed_default_users(
         [
-            ("admin", generate_password_hash(admin_pass), "admin"),
-            ("reviewer", generate_password_hash(reviewer_pass), "reviewer"),
+            ("admin", generate_password_hash(env_admin or "admin123"), "admin"),
+            ("reviewer", generate_password_hash(env_reviewer or "review123"), "reviewer"),
         ]
     )
+
+    # Sync custom passwords configured via .env or Render Environment Variables
+    if env_admin:
+        upsert_user("admin", generate_password_hash(env_admin), "admin")
+    if env_reviewer:
+        upsert_user("reviewer", generate_password_hash(env_reviewer), "reviewer")
 
 
 def authenticate_user(username: str, password: str) -> dict[str, str] | None:

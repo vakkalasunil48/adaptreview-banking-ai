@@ -78,11 +78,13 @@ document.getElementById("openLoginBtn").addEventListener("click", openLoginModal
 document.getElementById("closeLoginBtn").addEventListener("click", closeLoginModal);
 document.getElementById("fillReviewerBtn").addEventListener("click", () => {
     document.getElementById("loginUsername").value = "reviewer";
-    document.getElementById("loginPassword").value = "review123";
+    document.getElementById("loginPassword").value = "";
+    document.getElementById("loginPassword").focus();
 });
 document.getElementById("fillAdminBtn").addEventListener("click", () => {
     document.getElementById("loginUsername").value = "admin";
-    document.getElementById("loginPassword").value = "admin123";
+    document.getElementById("loginPassword").value = "";
+    document.getElementById("loginPassword").focus();
 });
 
 document.getElementById("submitLoginBtn").addEventListener("click", async () => {

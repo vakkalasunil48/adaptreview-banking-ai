@@ -251,6 +251,25 @@ def seed_default_users(accounts: list[tuple[str, str, str]]) -> None:
         cur.close()
 
 
+def upsert_user(username: str, pw_hash: str, role: str) -> None:
+    """Create or update a staff account password hash in PostgreSQL."""
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO users (username, password_hash, role, is_active, created_at)
+            VALUES (%s, %s, %s, TRUE, %s)
+            ON CONFLICT (username) DO UPDATE SET
+                password_hash = EXCLUDED.password_hash,
+                role = EXCLUDED.role,
+                is_active = TRUE
+            """,
+            (username.strip().lower(), pw_hash, role.strip().lower(), now),
+        )
+        cur.close()
+
+
 def get_user_by_username(username: str) -> dict[str, Any] | None:
     """Fetch staff user record by username."""
     with _connect() as conn:

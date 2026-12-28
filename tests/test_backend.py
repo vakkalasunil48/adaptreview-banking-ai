@@ -73,16 +73,31 @@ class PostgresBankPilotTestCase(unittest.TestCase):
         cls._tmpdir = tempfile.TemporaryDirectory()
         auth_mod.DATA_DIR = Path(cls._tmpdir.name)
 
+        cls._prev_admin_pass = os.environ.get("ADAPTREVIEW_ADMIN_PASS")
+        cls._prev_rev_pass = os.environ.get("ADAPTREVIEW_REVIEWER_PASS")
+
         if os.environ.get("TEST_POSTGRES_LIVE") != "1":
+            os.environ["ADAPTREVIEW_ADMIN_PASS"] = "admin123"
+            os.environ["ADAPTREVIEW_REVIEWER_PASS"] = "review123"
             cls._compat_conn = _PgCompatConn()
             db_mod._CONN = None
             db_mod._open_pg_connection = lambda: cls._compat_conn
 
         flask_app.engine.initialize()
+        cls.admin_pass = os.environ.get("ADAPTREVIEW_ADMIN_PASS", "admin123")
+        cls.reviewer_pass = os.environ.get("ADAPTREVIEW_REVIEWER_PASS", "review123")
         cls.client = flask_app.app.test_client()
 
     @classmethod
     def tearDownClass(cls) -> None:
+        if cls._prev_admin_pass is None:
+            os.environ.pop("ADAPTREVIEW_ADMIN_PASS", None)
+        else:
+            os.environ["ADAPTREVIEW_ADMIN_PASS"] = cls._prev_admin_pass
+        if cls._prev_rev_pass is None:
+            os.environ.pop("ADAPTREVIEW_REVIEWER_PASS", None)
+        else:
+            os.environ["ADAPTREVIEW_REVIEWER_PASS"] = cls._prev_rev_pass
         db_mod._CONN = None
         if hasattr(cls, "_compat_conn"):
             cls._compat_conn.close()
@@ -139,7 +154,7 @@ class PostgresBankPilotTestCase(unittest.TestCase):
 
         login_rev = self.client.post(
             "/api/auth/login",
-            json={"username": "reviewer", "password": "review123"},
+            json={"username": "reviewer", "password": self.reviewer_pass},
         )
         self.assertEqual(login_rev.status_code, 200)
 
@@ -169,7 +184,7 @@ class PostgresBankPilotTestCase(unittest.TestCase):
     def test_admin_optimizer_and_audit_logs(self) -> None:
         login_admin = self.client.post(
             "/api/auth/login",
-            json={"username": "admin", "password": "admin123"},
+            json={"username": "admin", "password": self.admin_pass},
         )
         self.assertEqual(login_admin.status_code, 200)
 
@@ -186,7 +201,7 @@ class PostgresBankPilotTestCase(unittest.TestCase):
 
     def test_validation_rejects_bad_inputs(self) -> None:
         self.assertEqual(self.client.post("/api/predict", json={"query": "   "}).status_code, 400)
-        self.client.post("/api/auth/login", json={"username": "reviewer", "password": "review123"})
+        self.client.post("/api/auth/login", json={"username": "reviewer", "password": self.reviewer_pass})
         bad_fb = self.client.post(
             "/api/feedback",
             json={
