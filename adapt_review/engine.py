@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import random
 import threading
 import time
@@ -10,11 +11,9 @@ from typing import Any
 
 import joblib
 import numpy as np
-from datasets import load_dataset
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score, precision_recall_fscore_support
-from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 
 from .auth import ensure_default_staff_accounts
@@ -47,23 +46,25 @@ from .storage import (
 
 
 def _build_pipeline(use_improved_features: bool = False) -> Pipeline:
-    """Construct the TF-IDF + LogisticRegression classification pipeline."""
+    """Construct a memory-efficient TF-IDF + LogisticRegression classification pipeline."""
     if use_improved_features:
         vectorizer = TfidfVectorizer(
             lowercase=True,
             stop_words=None,
             ngram_range=(1, 2),
             sublinear_tf=True,
-            max_features=20000,
+            max_features=10000,
+            dtype=np.float32,
         )
     else:
         vectorizer = TfidfVectorizer(
             lowercase=True,
             stop_words="english",
             max_features=10000,
+            dtype=np.float32,
         )
 
-    classifier = LogisticRegression(max_iter=1000)
+    classifier = LogisticRegression(max_iter=1000, tol=1e-3)
     return Pipeline([("tfidf", vectorizer), ("classifier", classifier)])
 
 
@@ -171,6 +172,9 @@ class AdaptReviewEngine:
     def _train_and_cache(self, use_improved_features: bool = False, include_corrections: bool = False) -> None:
         """Load BANKING77, train classifier, profile validation errors, and cache bundle."""
         if not self.intent_names:
+            from datasets import load_dataset
+            from sklearn.model_selection import train_test_split
+
             dataset = load_dataset("PolyAI/banking77")
             train_data = dataset["train"]
             test_data = dataset["test"]
@@ -188,6 +192,8 @@ class AdaptReviewEngine:
                 stratify=y_train_full,
                 random_state=RANDOM_STATE,
             )
+            del dataset, train_data, test_data, X_train_full, y_train_full
+            gc.collect()
         else:
             intent_names = self.intent_names
             X_train_sub = list(self.X_train_sub)
@@ -215,8 +221,18 @@ class AdaptReviewEngine:
                     y_fit.append(intent_to_id[target_label])
                     corrections_used += 1
 
+        self.model = None
+        gc.collect()
+
         model = _build_pipeline(use_improved_features=use_improved_features)
-        model.fit(X_fit, y_fit)
+        try:
+            model.fit(X_fit, y_fit)
+        except Exception:
+            if MODEL_BUNDLE_PATH.exists():
+                self._apply_bundle(joblib.load(MODEL_BUNDLE_PATH))
+            raise
+        del X_fit, y_fit
+        gc.collect()
 
         val_predictions = model.predict(X_val)
         total_val_predictions: dict[int, int] = {}
@@ -255,6 +271,8 @@ class AdaptReviewEngine:
         ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
         joblib.dump(bundle, MODEL_BUNDLE_PATH, compress=3)
         self._apply_bundle(bundle)
+        del val_predictions, bundle
+        gc.collect()
 
     def _ensure_ready(self) -> None:
         if self.model is None:
